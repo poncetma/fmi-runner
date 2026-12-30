@@ -13,6 +13,56 @@ import sys
 import json
 
 
+def get_interfaces(precice_data, fmi_data):
+    """
+    Return the list of coupling interfaces, obtained from precice settings json file.
+    An interface is one coupling mesh with (optionally) one read and one write data, and the
+    FMU variables they are connected to.
+
+    New format: a list, "interfaces", in the preCICE settings file.
+    Legacy format: mesh and data names in "coupling_params" and FMU variable names in "simulation_params"
+    of the FMI settings file, which gives a single interface.
+    """
+    if "interfaces" in precice_data:
+        interfaces = precice_data["interfaces"]
+        if len(interfaces) == 0:
+            raise Exception("The list interfaces in the preCICE settings file is empty.")
+        for i, interface in enumerate(interfaces):
+            if "mesh_name" not in interface:
+                raise Exception("Interface {} in the preCICE settings file has no mesh_name.".format(i))
+            for data, fmu_names in (("read_data_name", "fmu_read_data_names"),
+                                    ("write_data_name", "fmu_write_data_names")):
+                if (data in interface) != (fmu_names in interface):
+                    raise Exception("Interface {} in the preCICE settings file needs both {} and {}, "
+                                    "or neither.".format(i, data, fmu_names))
+            if "read_data_name" not in interface and "write_data_name" not in interface:
+                raise Exception("Interface {} in the preCICE settings file neither reads nor writes data.".format(i))
+
+        ignored = ["coupling_params/" + key for key in ("mesh_name", "read_data_name", "write_data_name")
+                   if key in precice_data["coupling_params"]]
+        ignored += ["simulation_params/" + key for key in ("fmu_read_data_names", "fmu_write_data_names")
+                    if key in fmi_data["simulation_params"]]
+        if ignored:
+            print("Warning: the settings {} are ignored because the preCICE settings file lists "
+                  "interfaces.".format(ignored))
+    else:  # adapt the legacy format
+        interfaces = [{
+            "mesh_name": precice_data["coupling_params"]["mesh_name"],
+            "read_data_name": precice_data["coupling_params"]["read_data_name"],
+            "write_data_name": precice_data["coupling_params"]["write_data_name"],
+            "fmu_read_data_names": fmi_data["simulation_params"]["fmu_read_data_names"],
+            "fmu_write_data_names": fmi_data["simulation_params"]["fmu_write_data_names"],
+        }]
+
+    read_names = [name for interface in interfaces for name in interface.get("fmu_read_data_names", [])]
+    duplicates = set(name for name in read_names if read_names.count(name) > 1)
+    if duplicates:
+        print("Warning: the FMU variables {} are read data of more than one interface. "
+              "The interface listed last overwrites the others.".format(sorted(duplicates)))
+
+    return interfaces
+
+
 def main():
     """
     Executes the Runner
@@ -59,18 +109,10 @@ def main():
 
     output_names = fmi_data["simulation_params"]["output"]
 
-    fmu_read_data_names = fmi_data["simulation_params"]["fmu_read_data_names"]
-    fmu_write_data_names = fmi_data["simulation_params"]["fmu_write_data_names"]
-
-    vr_read = list()
-    for read_name in fmu_read_data_names:
-        vr = vrs[read_name]
-        vr_read.append(vr)
-
-    vr_write = list()
-    for write_name in fmu_write_data_names:
-        vr = vrs[write_name]
-        vr_write.append(vr)
+    interfaces = get_interfaces(precice_data, fmi_data)
+    for interface in interfaces:
+        interface["vr_read"] = [vrs[name] for name in interface.get("fmu_read_data_names", [])]
+        interface["vr_write"] = [vrs[name] for name in interface.get("fmu_write_data_names", [])]
 
     can_get_and_set_fmu_state = model_description.coSimulation.canGetAndSetFMUstate
 
@@ -91,7 +133,8 @@ def main():
         if "model_params" in fmi_data:
             apply_start_values(fmu, model_description, fmi_data["model_params"])
         # Get initial write data
-        fmu_write_data_init = fmu.getReal(vr_write)
+        for interface in interfaces:
+            interface["write_data_init"] = fmu.getReal(interface["vr_write"])
 
     elif is_fmi2:
         # Set initial parameters
@@ -102,7 +145,8 @@ def main():
             apply_start_values(fmu, model_description, fmi_data["model_params"])
         fmu.exitInitializationMode()
         # Get initial write data
-        fmu_write_data_init = fmu.getReal(vr_write)
+        for interface in interfaces:
+            interface["write_data_init"] = fmu.getReal(interface["vr_write"])
 
     elif is_fmi3:
         # Set initial parameters
@@ -113,7 +157,8 @@ def main():
             apply_start_values(fmu, model_description, fmi_data["model_params"])
         fmu.exitInitializationMode()
         # Get initial write data
-        fmu_write_data_init = fmu.getFloat64(vr_write)
+        for interface in interfaces:
+            interface["write_data_init"] = fmu.getFloat64(interface["vr_write"])
 
     # Create input object
 
@@ -148,25 +193,26 @@ def main():
         solver_process_size
     )
 
-    mesh_name = precice_data["coupling_params"]["mesh_name"]
-    read_data_name = precice_data["coupling_params"]["read_data_name"]
-    write_data_name = precice_data["coupling_params"]["write_data_name"]
-
-    mesh_dimensions = participant.get_mesh_dimensions(mesh_name)
-    vertices = np.zeros((num_vertices, mesh_dimensions))
-
-    read_data_dimensions = participant.get_data_dimensions(mesh_name, read_data_name)
-    read_data = np.zeros((num_vertices, read_data_dimensions))
-
-    write_data_dimensions = participant.get_data_dimensions(mesh_name, write_data_name)
-    write_data = np.zeros((num_vertices, write_data_dimensions))
-
-    vertex_id = participant.set_mesh_vertices(mesh_name, vertices)
+    # Every mesh has a single vertex. Interfaces on the same mesh share this vertex.
+    vertex_ids = {}
+    for interface in interfaces:
+        mesh_name = interface["mesh_name"]
+        if mesh_name not in vertex_ids:
+            mesh_dimensions = participant.get_mesh_dimensions(mesh_name)
+            vertices = np.zeros((num_vertices, mesh_dimensions))
+            vertex_ids[mesh_name] = participant.set_mesh_vertices(mesh_name, vertices)
+        interface["vertex_id"] = vertex_ids[mesh_name]
 
     # write initial data
     if participant.requires_initial_data():
-        write_data[0] = np.array(fmu_write_data_init)  # only one vertex
-        participant.write_data(mesh_name, write_data_name, vertex_id, write_data)
+        for interface in interfaces:
+            if "write_data_name" in interface:
+                write_data_dimensions = participant.get_data_dimensions(interface["mesh_name"],
+                                                                        interface["write_data_name"])
+                write_data = np.zeros((num_vertices, write_data_dimensions))
+                write_data[0] = np.array(interface["write_data_init"])  # only one vertex
+                participant.write_data(interface["mesh_name"], interface["write_data_name"],
+                                       interface["vertex_id"], write_data)
 
     participant.initialize()
 
@@ -199,48 +245,66 @@ def main():
         precice_dt = participant.get_max_time_step_size()
         dt = precice_dt  # FMU always does the max possible dt
 
-        read_data = participant.read_data(mesh_name, read_data_name, vertex_id, precice_dt)
+        for interface in interfaces:
+            if "read_data_name" not in interface:
+                continue
 
-        # Convert data to list for FMU
-        if participant.get_data_dimensions(mesh_name, read_data_name) > 1:
-            # TODO: The program should abort if data_type = vector and the number of entries
-            # in vr_read / vr_write do not match the number of elements in read_data / write_data
-            # preCICE aborts for write_data() with the wrong dimensions, that is ok for now
-            read_data = read_data[0]
+            read_data = participant.read_data(interface["mesh_name"], interface["read_data_name"],
+                                              interface["vertex_id"], precice_dt)
+
+            # Convert data to list for FMU
+            if participant.get_data_dimensions(interface["mesh_name"], interface["read_data_name"]) > 1:
+                # TODO: The program should abort if data_type = vector and the number of entries
+                # in vr_read / vr_write do not match the number of elements in read_data / write_data
+                # preCICE aborts for write_data() with the wrong dimensions, that is ok for now
+                read_data = read_data[0]
+
+            interface["read_data"] = read_data
 
         # Set signals in FMU
         input.apply(t)
 
         # Compute next time step
-        if is_fmi1 or is_fmi2:
-            fmu.setReal(vr_read, read_data)
-            fmu.doStep(t, dt)
-            result = fmu.getReal(vr_write)
-        if is_fmi3:
-            fmu.setFloat64(vr_read, read_data)
-            fmu.doStep(t, dt)
-            result = fmu.getFloat64(vr_write)
+        for interface in interfaces:
+            if "read_data_name" not in interface:
+                continue
+            if is_fmi1 or is_fmi2:
+                fmu.setReal(interface["vr_read"], interface["read_data"])
+            if is_fmi3:
+                fmu.setFloat64(interface["vr_read"], interface["read_data"])
 
-        # Convert result for preCICE
-        # Convert to array
-        if participant.get_data_dimensions(mesh_name, write_data_name) == 1:
-            write_data = np.array(result)
-        else:
-            write_data = np.array([result])
+        fmu.doStep(t, dt)
 
-        participant.write_data(mesh_name, write_data_name, vertex_id, write_data)
+        for interface in interfaces:
+            if "write_data_name" not in interface:
+                continue
+
+            if is_fmi1 or is_fmi2:
+                result = fmu.getReal(interface["vr_write"])
+            if is_fmi3:
+                result = fmu.getFloat64(interface["vr_write"])
+
+            # Convert result for preCICE
+            # Convert to array
+            if participant.get_data_dimensions(interface["mesh_name"], interface["write_data_name"]) == 1:
+                write_data = np.array(result)
+            else:
+                write_data = np.array([result])
+
+            participant.write_data(interface["mesh_name"], interface["write_data_name"],
+                                   interface["vertex_id"], write_data)
 
         t = t + dt
+
+        # Save output data. With implicit coupling, every iteration is recorded, so a time window
+        # appears once per iteration; its last entry is the accepted one.
+        recorder.sample(t, force=False)
 
         participant.advance(dt)
 
         if participant.requires_reading_checkpoint():
             fmu.setFMUState(state_cp)
             t = t_cp
-
-        else:
-            # Save output data for completed timestep
-            recorder.sample(t, force=False)
 
     participant.finalize()
 

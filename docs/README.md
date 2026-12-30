@@ -136,7 +136,7 @@ Let us have a closer look at the specific dictionaries:
 note v0.1 and v0.2 of the runner cannot deal with FMU vectors. All FMU variables need to be scalars. Besides that, however, any data type implemented in the FMU (integer, float, boolean, string) is supported.
 {% endnote %}
 
-Optionally, you can choose variables in `output` that are tracked and stored as a timeseries in `output_file_name`.
+Optionally, you can choose variables in `output` that are tracked and stored as a timeseries in `output_file_name`. With implicit coupling, every coupling iteration is stored, which helps to analyze the convergence. A time then appears once per iteration, and its last entry is the converged one.
 **model_params**: Use this to set internal parameters before the start of the simulation. In this example, the parameters `apply_filter` and `spring_coeff` are set. The keys of this dictionary are the names of specific FMU variables.
 
 **initial_conditions**: Use this to set initial conditions for internal parameters. Again, the keys of this dictionary are the names of specific FMU variables.
@@ -160,6 +160,37 @@ The file `precice-settings.json` is used to configure the coupling with preCICE.
 ```
 
 `participant_name` and `mesh_name` need to match the entries in `precice-config.xml`. The same is true for `write_data_name` and `read_data_name`, which control the data exchange.
+
+### Couple with several participants
+
+An FMU can also exchange data on several meshes, for example to couple it with more than one participant, or to chain several FMUs. To do this, list the coupling interfaces in `precice-settings.json` under **interfaces**. Each interface has its own `mesh_name`, and the FMU variables that are read and written on this mesh. In this case, `mesh_name`, `read_data_name` and `write_data_name` are not given in **coupling_params**, and `fmu_read_data_names` and `fmu_write_data_names` are not given in `fmi-settings.json`.
+
+```json
+{
+    "coupling_params": {
+        "participant_name": "Suspension",
+        "config_file_name": "../precice-config.xml"
+    },
+    "interfaces": [
+        {
+            "mesh_name": "Suspension-Wheel-Mesh",
+            "read_data_name": "Force",
+            "write_data_name": "Position",
+            "fmu_read_data_names": ["force"],
+            "fmu_write_data_names": ["position"]
+        },
+        {
+            "mesh_name": "Suspension-Body-Mesh",
+            "read_data_name": "Body-Position",
+            "write_data_name": "Body-Force",
+            "fmu_read_data_names": ["body_position"],
+            "fmu_write_data_names": ["body_force"]
+        }
+    ]
+}
+```
+
+Every interface needs a separate mesh in `precice-config.xml`, provided by the participant of the FMU. All interfaces share the same FMU, time step and checkpoints. Within an interface, `read_data_name` and `fmu_read_data_names` can be left out together if nothing is read on that mesh, and the same holds for `write_data_name` and `fmu_write_data_names`. An FMU variable should be set by read data of at most one interface; otherwise, the interface listed last overwrites the others.
 
 ## Limitations
 

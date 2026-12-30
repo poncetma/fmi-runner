@@ -1,0 +1,20 @@
+{
+    "coupling_params": {
+        "participant_name": "SolverTwo",
+        "config_file_name": "../precice-config.xml"
+    },
+    "interfaces": [
+        {
+            "mesh_name": "MeshTwo-One",
+            "read_data_name": "dataOne",
+            "write_data_name": "dataTwo",
+            "fmu_read_data_names": ["read_data"],
+            "fmu_write_data_names": ["write_data"]
+        },
+        {
+            "mesh_name": "MeshTwo-Three",
+            "write_data_name": "dataThree",
+            "fmu_write_data_names": ["write_data"]
+        }
+    ]
+}

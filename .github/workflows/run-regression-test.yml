@@ -42,3 +42,16 @@ jobs:
         run: |
           cd tests/
           python3 test.py
+      - name: Run coupling of three Dummy FMUs with multiple interfaces
+        timeout-minutes: 3
+        run: |
+          cd tests/multi-interface/
+          (cd SolverOne/ && fmiprecice ./fmi-settings.json ./precice-settings.json) &
+          (cd SolverTwo/ && fmiprecice ./fmi-settings.json ./precice-settings.json) &
+          (cd SolverThree/ && fmiprecice ./fmi-settings.json ./precice-settings.json)
+          wait
+      - name: Check the result of the multi-interface test
+        timeout-minutes: 3
+        run: |
+          cd tests/multi-interface/
+          python3 test.py

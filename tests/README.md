@@ -4,6 +4,8 @@
 
 This test couples the participants SolverOne and SolverTwo. Both participants are run by the preCICE-FMI Runner which calls the FMU model `Dummy.fmu`. The FMU adds an increment of 1 to the read data during every time step.
 
+`Dummy.fmu` is built from the sources in `fmu/`, which are based on the Modelica Reference FMUs [1]: the FMI interface code, the C runtime and the build system are those of the Reference FMUs, and only the model in `fmu/Dummy/` is specific to this test. See `fmu/README.md` for build instructions.
+
 ## Usage
 
 Open two terminals and run
@@ -33,3 +35,7 @@ python3 test.py
 ## License
 
 The FMU model `Dummy.fmu` used for this test is based on the [Reference-FMUs](https://github.com/modelica/Reference-FMUs) from the Modelica Association Project "FMI", which are released under the [2-Clause BSD License](https://github.com/precice/fmi-runner/blob/main/thirdparty/LICENSE.txt).
+
+## References
+
+[1] Modelica Association Project "FMI", *Reference FMUs*, https://github.com/modelica/Reference-FMUs, released under the 2-Clause BSD License. The sources in `fmu/` were taken from a development version of the Reference FMUs (added to this repository in April 2023).

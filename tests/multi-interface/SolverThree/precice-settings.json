@@ -1,0 +1,13 @@
+{
+    "coupling_params": {
+        "participant_name": "SolverThree",
+        "config_file_name": "../precice-config.xml"
+    },
+    "interfaces": [
+        {
+            "mesh_name": "MeshThree",
+            "read_data_name": "dataThree",
+            "fmu_read_data_names": ["read_data"]
+        }
+    ]
+}
